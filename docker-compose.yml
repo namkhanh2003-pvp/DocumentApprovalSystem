@@ -1,4 +1,4 @@
-﻿services:
+services:
   postgres:
     image: postgres:16-alpine
     container_name: approval-postgres
@@ -10,6 +10,80 @@
       - "5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U admin -d document_approval_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - approval-net
+
+  rabbitmq:
+    image: rabbitmq:3-management-alpine
+    container_name: approval-rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: guest
+      RABBITMQ_DEFAULT_PASS: guest
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - approval-net
+
+  document-api:
+    build:
+      context: .
+      dockerfile: src/Document.Api/Dockerfile
+    container_name: approval-document-api
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ConnectionStrings__DefaultConnection: Host=postgres;Port=5432;Database=document_approval_db;Username=admin;Password=password123
+      RabbitMq__Host: rabbitmq
+      RabbitMq__Port: "5672"
+      RabbitMq__Username: guest
+      RabbitMq__Password: guest
+    ports:
+      - "5118:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - approval-net
+
+  notification-service:
+    build:
+      context: .
+      dockerfile: src/Notification.Service/Dockerfile
+    container_name: approval-notification-service
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      ConnectionStrings__DefaultConnection: Host=postgres;Port=5432;Database=notification_db;Username=admin;Password=password123
+      RabbitMq__Host: rabbitmq
+      RabbitMq__Port: "5672"
+      RabbitMq__Username: guest
+      RabbitMq__Password: guest
+    ports:
+      - "5119:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - approval-net
 
 volumes:
   postgres_data:
+
+networks:
+  approval-net:
+    driver: bridge
